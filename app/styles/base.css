@@ -239,10 +239,18 @@ html {
  * ----------------------------------------
  */
 
+/*
+ * The page covers the whole screen (viewport-fit=cover), so the control
+ * bar stays inside the safe area to avoid notches and rounded corners.
+ * When hidden it moves out past the safe area, while its handle still
+ * shows just inside of it.
+ */
+
 #noVNC_control_bar_anchor {
     /* The anchor is needed to get z-stacking to work */
     position: fixed;
     z-index: 10;
+    left: env(safe-area-inset-left, 0px);
 
     transition: 0.5s ease-in-out;
 
@@ -258,45 +266,55 @@ html {
 }
 #noVNC_control_bar_anchor.noVNC_right {
     left: auto;
-    right: 0;
+    right: env(safe-area-inset-right, 0px);
+}
+#noVNC_control_bar_anchor.noVNC_top {
+    left: 0;
+    top: env(safe-area-inset-top, 0px);
 }
 #noVNC_control_bar_anchor.noVNC_bottom {
+    left: 0;
     top: auto;
-    bottom: 0;
+    bottom: env(safe-area-inset-bottom, 0px);
 }
 
 #noVNC_control_bar {
     position: relative;
-    left: -100%;
+    left: calc(-100% - env(safe-area-inset-left, 0px));
 
     transition: 0.5s ease-in-out;
 
     background-color: var(--novnc-blue);
-    border-radius: 0 12px 12px 0;
+    /* Round the edge side as well, if not at the edge of the screen */
+    border-radius: min(12px, env(safe-area-inset-left, 0px)) 12px 12px
+                   min(12px, env(safe-area-inset-left, 0px));
 
     user-select: none;
     -webkit-user-select: none;
     -webkit-touch-callout: none; /* Disable iOS image long-press popup */
 }
 .noVNC_right #noVNC_control_bar {
-    left: 100%;
-    border-radius: 12px 0 0 12px;
+    left: calc(100% + env(safe-area-inset-right, 0px));
+    border-radius: 12px min(12px, env(safe-area-inset-right, 0px))
+                   min(12px, env(safe-area-inset-right, 0px)) 12px;
 }
 .noVNC_top #noVNC_control_bar {
     left: auto;
     /* FIXME: We want to mirror the left and right modes here and use a
               relative top offset (-100%), but it doesn't resolve
               correctly against the anchor height reference */
-    top: -55px;
-    border-radius: 0 0 12px 12px;
+    top: calc(-55px - env(safe-area-inset-top, 0px));
+    border-radius: min(12px, env(safe-area-inset-top, 0px))
+                   min(12px, env(safe-area-inset-top, 0px)) 12px 12px;
 }
 .noVNC_bottom #noVNC_control_bar {
     left: auto;
     /* FIXME: We want to mirror the left and right modes here and use a
               relative top offset (100%), but it doesn't resolve
               correctly against the anchor height reference */
-    top: 55px;
-    border-radius: 12px 12px 0 0;
+    top: calc(55px + env(safe-area-inset-bottom, 0px));
+    border-radius: 12px 12px min(12px, env(safe-area-inset-bottom, 0px))
+                   min(12px, env(safe-area-inset-bottom, 0px));
 }
 #noVNC_control_bar.noVNC_open {
     box-shadow: 6px 6px 0px rgba(0, 0, 0, 0.5);
@@ -312,7 +330,8 @@ html {
     position: absolute;
     z-index: -1;
     height: 100%;
-    width: 30px;
+    /* Only needed at the edge of the screen, not inside a safe area */
+    width: max(0px, 30px - env(safe-area-inset-left, 0px));
     left: -30px;
     transition: box-shadow 0.5s ease-in-out;
 }
@@ -320,7 +339,7 @@ html {
     visibility: hidden;
 }
 .noVNC_top #noVNC_control_bar::before {
-    height: 30px;
+    height: max(0px, 30px - env(safe-area-inset-top, 0px));
     width: 100%;
     top: -30px;
     bottom: auto;
@@ -335,19 +354,47 @@ html {
 
 #noVNC_control_bar_handle {
     position: absolute;
-    left: -15px;
+    /* Sticks out on both sides, but shouldn't show inside a safe area */
+    left: calc(-15px + min(15px, env(safe-area-inset-left, 0px)));
     top: 0;
     transform: translateY(35px);
-    width: calc(100% + 30px);
+    width: calc(100% + 30px - min(15px, env(safe-area-inset-left, 0px)));
     height: 50px;
     z-index: -1;
     cursor: pointer;
     border-radius: 6px;
     background-color: var(--novnc-darkblue);
     box-shadow: 3px 3px 0px rgba(0, 0, 0, 0.5);
+    /* Follows the control bar when the safe area offset changes */
+    transition: margin 0.5s ease-in-out;
 }
 :root:not(.noVNC_connected) #noVNC_control_bar_handle {
     display: none;
+}
+/* Keep the handle inside the safe area when the control bar is hidden,
+   and only show the part sticking out from it (plus shadow and the
+   larger touch area) as nothing covers the rest */
+#noVNC_control_bar:not(.noVNC_open) #noVNC_control_bar_handle {
+    margin-left: env(safe-area-inset-left, 0px);
+    clip-path: inset(-10px -50px -10px calc(100% - 15px));
+}
+.noVNC_right #noVNC_control_bar:not(.noVNC_open) #noVNC_control_bar_handle {
+    margin-left: calc(-1 * env(safe-area-inset-right, 0px));
+    clip-path: inset(-10px calc(100% - 15px) -10px -50px);
+}
+.noVNC_top #noVNC_control_bar:not(.noVNC_open) #noVNC_control_bar_handle {
+    margin-left: 0;
+    margin-top: env(safe-area-inset-top, 0px);
+    clip-path: inset(calc(100% - 15px) -10px -50px -10px);
+}
+.noVNC_bottom #noVNC_control_bar:not(.noVNC_open) #noVNC_control_bar_handle {
+    margin-left: 0;
+    margin-top: calc(-1 * env(safe-area-inset-bottom, 0px));
+    clip-path: inset(-50px -10px calc(100% - 15px) -10px);
+}
+.noVNC_right #noVNC_control_bar_handle {
+    left: -15px;
+    width: calc(100% + 30px - min(15px, env(safe-area-inset-right, 0px)));
 }
 :is(.noVNC_top, .noVNC_bottom) #noVNC_control_bar_handle {
     transform: translateX(35px);
@@ -355,6 +402,9 @@ html {
     left: 0;
     width: 50px;
     height: calc(100% + 30px);
+}
+.noVNC_bottom #noVNC_control_bar_handle {
+    height: calc(100% + 30px - min(15px, env(safe-area-inset-bottom, 0px)));
 }
 
 #noVNC_control_bar_handle::before {
@@ -847,6 +897,8 @@ html {
     opacity: 0;
 
     padding: 5px;
+    /* Stay below notches */
+    padding-top: calc(5px + env(safe-area-inset-top, 0px));
 
     display: flex;
     flex-direction: row;

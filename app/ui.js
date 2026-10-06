@@ -191,6 +191,8 @@ const UI = {
         UI.initSetting('bell', 'on');
         UI.initSetting('view_only', false);
         UI.initSetting('show_dot', false);
+        UI.initSetting('touchpad', false);
+        UI.initSetting('touchpad_speed', 1);
         UI.initSetting('path', 'websockify');
         UI.initSetting('repeaterID', '');
         UI.initSetting('reconnect', false);
@@ -241,6 +243,9 @@ const UI = {
 
         document.getElementById("noVNC_view_drag_button")
             .addEventListener('click', UI.toggleViewDrag);
+
+        document.getElementById("noVNC_touchpad_button")
+            .addEventListener('click', UI.toggleTouchpad);
 
         document.getElementById("noVNC_control_bar_handle")
             .addEventListener('mousedown', UI.controlbarHandleMouseDown);
@@ -378,6 +383,10 @@ const UI = {
         UI.addSettingChangeHandler('view_only', UI.updateViewOnly);
         UI.addSettingChangeHandler('show_dot');
         UI.addSettingChangeHandler('show_dot', UI.updateShowDotCursor);
+        UI.addSettingChangeHandler('touchpad');
+        UI.addSettingChangeHandler('touchpad', UI.updateTouchpad);
+        UI.addSettingChangeHandler('touchpad_speed');
+        UI.addSettingChangeHandler('touchpad_speed', UI.updateTouchpad);
         UI.addSettingChangeHandler('keep_device_awake');
         UI.addSettingChangeHandler('keep_device_awake', UI.updateRequestWakelock);
         UI.addSettingChangeHandler('host');
@@ -1183,6 +1192,7 @@ const UI = {
         UI.rfb.compressionLevel = parseInt(UI.getSetting('compression'));
         UI.rfb.showDotCursor = UI.getSetting('show_dot');
 
+        UI.updateTouchpad(); // requires UI.rfb
         UI.updateViewOnly(); // requires UI.rfb
         UI.updateClipboard();
     },
@@ -1889,6 +1899,28 @@ const UI = {
     updateShowDotCursor() {
         if (!UI.rfb) return;
         UI.rfb.showDotCursor = UI.getSetting('show_dot');
+    },
+
+    toggleTouchpad() {
+        const ctrl = document.getElementById('noVNC_setting_touchpad');
+        if (ctrl.disabled) return;
+
+        ctrl.checked = !ctrl.checked;
+        UI.saveSetting('touchpad');
+        UI.updateTouchpad();
+    },
+
+    updateTouchpad() {
+        const button = document.getElementById('noVNC_touchpad_button');
+        if (UI.getSetting('touchpad')) {
+            button.classList.add('noVNC_selected');
+        } else {
+            button.classList.remove('noVNC_selected');
+        }
+
+        if (!UI.rfb) return;
+        UI.rfb.touchpadMode = UI.getSetting('touchpad');
+        UI.rfb.touchpadSpeed = parseFloat(UI.getSetting('touchpad_speed'));
     },
 
     updateLogging() {

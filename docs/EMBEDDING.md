@@ -89,6 +89,12 @@ Currently, the following options are available:
 
 * `compression` - The session compression level. Can be `0` to `9`.
 
+* `touchpad` - If touch input should move the pointer like a touchpad,
+  instead of pointing directly.
+
+* `touchpad_speed` - How fast the pointer moves in touchpad mode. Can be
+  `0.25` to `3`.
+
 * `logging` - The console log level. Can be one of `error`, `warn`, `info` or
   `debug`.
 

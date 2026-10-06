@@ -202,6 +202,9 @@ describe('Remote Frame Buffer protocol client', function () {
         client._canvas.dispatchEvent(ev);
     }
 
+    // Gesture and touch events bubble, as touches might be handled by
+    // an element containing the canvas
+
     function gestureStart(gestureType, x, y, client,
                           magnitudeX = 0, magnitudeY = 0) {
         let pos = elementToClient(x, y, client);
@@ -210,7 +213,7 @@ describe('Remote Frame Buffer protocol client', function () {
         detail.magnitudeX = magnitudeX;
         detail.magnitudeY = magnitudeY;
 
-        let ev = new CustomEvent('gesturestart', { detail: detail });
+        let ev = new CustomEvent('gesturestart', { detail: detail, bubbles: true });
         client._canvas.dispatchEvent(ev);
     }
 
@@ -222,14 +225,22 @@ describe('Remote Frame Buffer protocol client', function () {
         detail.magnitudeX = magnitudeX;
         detail.magnitudeY = magnitudeY;
 
-        let ev = new CustomEvent('gesturemove', { detail: detail }, client);
+        let ev = new CustomEvent('gesturemove', { detail: detail, bubbles: true });
         client._canvas.dispatchEvent(ev);
     }
 
     function gestureEnd(gestureType, x, y, client) {
         let pos = elementToClient(x, y, client);
         let detail = { type: gestureType, clientX: pos.x, clientY: pos.y };
-        let ev = new CustomEvent('gestureend', { detail: detail });
+        let ev = new CustomEvent('gestureend', { detail: detail, bubbles: true });
+        client._canvas.dispatchEvent(ev);
+    }
+
+    // A raw touch event, with remainingTouches fingers still down after it
+    function sendTouchEvent(type, remainingTouches, client) {
+        let ev = new Event(type, { bubbles: true });
+        Object.defineProperty(ev, 'touches', { value: new Array(remainingTouches) });
+        Object.defineProperty(ev, 'changedTouches', { value: [] });
         client._canvas.dispatchEvent(ev);
     }
 
@@ -4974,6 +4985,232 @@ describe('Remote Frame Buffer protocol client', function () {
 
                     expect(pointerEvent).to.not.have.been.called;
                     expect(qemuKeyEvent).to.not.have.been.called;
+                });
+            });
+
+            describe('Touchpad mode', function () {
+                // The pointer starts in the middle of the 100x100 canvas
+
+                beforeEach(function () {
+                    client.touchpadMode = true;
+                });
+
+                it('should use a small drag threshold', function () {
+                    expect(client._gestures.dragThreshold).to.equal(10);
+                    client.touchpadMode = false;
+                    expect(client._gestures.dragThreshold).to.equal(null);
+                });
+
+                it('should take touches from the whole screen', function () {
+                    expect(client._gestureTarget).to.equal(client._screen);
+                    client.touchpadMode = false;
+                    expect(client._gestureTarget).to.equal(client._canvas);
+                });
+
+                it('should move the pointer by how far the finger moves', function () {
+                    gestureStart('drag', 10, 10, client);
+
+                    expect(pointerEvent).to.not.have.been.called;
+
+                    gestureMove('drag', 20, 15, client);
+
+                    expect(pointerEvent).to.have.been.calledOnceWith(client._sock,
+                                                                     60, 55, 0x0);
+
+                    pointerEvent.resetHistory();
+                    clock.tick(50);
+
+                    gestureEnd('drag', 20, 15, client);
+
+                    expect(pointerEvent).to.not.have.been.called;
+                });
+
+                it('should move the pointer further for fast fingers', function () {
+                    gestureStart('drag', 10, 10, client);
+                    gestureMove('drag', 12, 10, client);
+
+                    // 8 pixels in 4 ms
+                    clock.tick(4);
+                    gestureMove('drag', 20, 10, client);
+
+                    // 4 pixels in 16 ms
+                    clock.tick(16);
+                    gestureMove('drag', 24, 10, client);
+                    clock.tick(50);
+
+                    expect(pointerEvent).to.have.been.calledThrice;
+                    expect(pointerEvent.firstCall).to.have.been.calledWith(client._sock,
+                                                                           52, 50, 0x0);
+                    expect(pointerEvent.secondCall).to.have.been.calledWith(client._sock,
+                                                                            72, 50, 0x0);
+                    expect(pointerEvent.thirdCall).to.have.been.calledWith(client._sock,
+                                                                           75, 50, 0x0);
+                });
+
+                it('should scale movement by the touchpad speed', function () {
+                    client.touchpadSpeed = 2;
+
+                    gestureStart('drag', 10, 10, client);
+                    gestureMove('drag', 15, 20, client);
+
+                    expect(pointerEvent).to.have.been.calledOnceWith(client._sock,
+                                                                     60, 70, 0x0);
+                });
+
+                it('should keep the pointer on the canvas', function () {
+                    gestureStart('drag', 10, 10, client);
+                    gestureMove('drag', 10, 300, client);
+
+                    expect(pointerEvent).to.have.been.calledOnceWith(client._sock,
+                                                                     50, 99, 0x0);
+                });
+
+                it('should click where the pointer is on onetap', function () {
+                    gestureStart('onetap', 20, 40, client);
+                    gestureEnd('onetap', 20, 40, client);
+
+                    expect(pointerEvent).to.have.been.calledTwice;
+                    expect(pointerEvent.firstCall).to.have.been.calledWith(client._sock,
+                                                                           50, 50, 0x0);
+                    expect(pointerEvent.secondCall).to.have.been.calledWith(client._sock,
+                                                                            50, 50, 0x1);
+
+                    pointerEvent.resetHistory();
+                    clock.tick(250);
+
+                    expect(pointerEvent).to.have.been.calledOnceWith(client._sock,
+                                                                     50, 50, 0x0);
+                });
+
+                it('should drag with the button held when touching again after a tap', function () {
+                    gestureStart('onetap', 20, 40, client);
+                    gestureEnd('onetap', 20, 40, client);
+                    pointerEvent.resetHistory();
+
+                    clock.tick(100);
+                    sendTouchEvent('touchstart', 1, client);
+                    clock.tick(500);
+
+                    expect(pointerEvent).to.not.have.been.called;
+
+                    gestureStart('drag', 20, 40, client);
+                    gestureMove('drag', 30, 40, client);
+
+                    expect(pointerEvent).to.have.been.calledOnceWith(client._sock,
+                                                                     60, 50, 0x1);
+
+                    pointerEvent.resetHistory();
+                    clock.tick(50);
+
+                    gestureEnd('drag', 30, 40, client);
+                    sendTouchEvent('touchend', 0, client);
+
+                    expect(pointerEvent).to.have.been.calledOnceWith(client._sock,
+                                                                     60, 50, 0x0);
+                });
+
+                it('should double click on two quick taps', function () {
+                    gestureStart('onetap', 20, 40, client);
+                    gestureEnd('onetap', 20, 40, client);
+                    pointerEvent.resetHistory();
+
+                    clock.tick(100);
+                    sendTouchEvent('touchstart', 1, client);
+                    clock.tick(100);
+                    gestureStart('onetap', 20, 40, client);
+                    gestureEnd('onetap', 20, 40, client);
+                    sendTouchEvent('touchend', 0, client);
+                    clock.tick(250);
+
+                    expect(pointerEvent).to.have.callCount(4);
+                    expect(pointerEvent.getCall(0)).to.have.been.calledWith(client._sock,
+                                                                            50, 50, 0x0);
+                    expect(pointerEvent.getCall(1)).to.have.been.calledWith(client._sock,
+                                                                            50, 50, 0x0);
+                    expect(pointerEvent.getCall(2)).to.have.been.calledWith(client._sock,
+                                                                            50, 50, 0x1);
+                    expect(pointerEvent.getCall(3)).to.have.been.calledWith(client._sock,
+                                                                            50, 50, 0x0);
+                });
+
+                it('should release the button if no gesture follows a tap', function () {
+                    gestureStart('onetap', 20, 40, client);
+                    gestureEnd('onetap', 20, 40, client);
+                    pointerEvent.resetHistory();
+
+                    sendTouchEvent('touchstart', 1, client);
+                    sendTouchEvent('touchend', 0, client);
+
+                    expect(pointerEvent).to.have.been.calledOnceWith(client._sock,
+                                                                     50, 50, 0x0);
+                });
+
+                it('should right click where the pointer is on twotap', function () {
+                    gestureStart('twotap', 20, 40, client);
+                    gestureEnd('twotap', 20, 40, client);
+
+                    expect(pointerEvent).to.have.been.calledThrice;
+                    expect(pointerEvent.firstCall).to.have.been.calledWith(client._sock,
+                                                                           50, 50, 0x0);
+                    expect(pointerEvent.secondCall).to.have.been.calledWith(client._sock,
+                                                                            50, 50, 0x4);
+                    expect(pointerEvent.thirdCall).to.have.been.calledWith(client._sock,
+                                                                           50, 50, 0x0);
+                });
+
+                it('should release a tap before a twotap', function () {
+                    gestureStart('onetap', 20, 40, client);
+                    gestureEnd('onetap', 20, 40, client);
+                    pointerEvent.resetHistory();
+
+                    sendTouchEvent('touchstart', 1, client);
+                    gestureStart('twotap', 20, 40, client);
+
+                    expect(pointerEvent.firstCall).to.have.been.calledWith(client._sock,
+                                                                           50, 50, 0x0);
+                    expect(pointerEvent).to.have.been.calledWith(client._sock,
+                                                                 50, 50, 0x4);
+                });
+
+                it('should scroll where the pointer is on twodrag', function () {
+                    gestureStart('twodrag', 20, 40, client, 0, 0);
+
+                    expect(pointerEvent).to.have.been.calledOnceWith(client._sock,
+                                                                     50, 50, 0x0);
+
+                    pointerEvent.resetHistory();
+
+                    gestureMove('twodrag', 20, 40, client, 0, -60);
+
+                    expect(pointerEvent).to.have.been.calledThrice;
+                    expect(pointerEvent.firstCall).to.have.been.calledWith(client._sock,
+                                                                           50, 50, 0x0);
+                    expect(pointerEvent.secondCall).to.have.been.calledWith(client._sock,
+                                                                            50, 50, 0x10);
+                    expect(pointerEvent.thirdCall).to.have.been.calledWith(client._sock,
+                                                                           50, 50, 0x0);
+                });
+
+                it('should right drag from the pointer on long press', function () {
+                    gestureStart('longpress', 20, 40, client);
+
+                    expect(pointerEvent).to.have.been.calledTwice;
+                    expect(pointerEvent.firstCall).to.have.been.calledWith(client._sock,
+                                                                           50, 50, 0x0);
+                    expect(pointerEvent.secondCall).to.have.been.calledWith(client._sock,
+                                                                            50, 50, 0x4);
+
+                    pointerEvent.resetHistory();
+                    clock.tick(50);
+
+                    gestureMove('longpress', 30, 40, client);
+                    gestureEnd('longpress', 30, 40, client);
+
+                    expect(pointerEvent).to.have.been.calledTwice;
+                    expect(pointerEvent.firstCall).to.have.been.calledWith(client._sock,
+                                                                           60, 50, 0x4);
+                    expect(pointerEvent.secondCall).to.have.been.calledWith(client._sock,
+                                                                            60, 50, 0x0);
                 });
             });
         });

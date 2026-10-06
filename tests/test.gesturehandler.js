@@ -365,6 +365,55 @@ describe('Gesture handler', function () {
                                         clientX: 60.0,
                                         clientY: 70.0 } }));
         });
+
+        it('should use a custom drag threshold', function () {
+            handler.dragThreshold = 10;
+
+            touchStart(1, 20.0, 30.0);
+            touchMove(1, 25.0, 30.0);
+
+            expect(gestures).to.not.have.been.called;
+
+            touchMove(1, 32.0, 30.0);
+
+            expect(gestures).to.have.been.calledTwice;
+
+            expect(gestures.firstCall).to.have.been.calledWith(
+                sinon.match({ type: 'gesturestart',
+                              detail: { type: 'drag',
+                                        clientX: 20.0,
+                                        clientY: 30.0 } }));
+
+            expect(gestures.secondCall).to.have.been.calledWith(
+                sinon.match({ type: 'gesturemove',
+                              detail: { type: 'drag',
+                                        clientX: 32.0,
+                                        clientY: 30.0 } }));
+        });
+
+        it('should not use the custom drag threshold for two fingers', function () {
+            handler.dragThreshold = 10;
+
+            touchStart(1, 20.0, 30.0);
+            touchStart(2, 30.0, 30.0);
+            touchMove(1, 40.0, 30.0);
+            touchMove(2, 50.0, 30.0);
+
+            expect(gestures).to.not.have.been.called;
+
+            touchEnd(1);
+            touchEnd(2);
+
+            expect(gestures).to.have.been.calledTwice;
+
+            expect(gestures.firstCall).to.have.been.calledWith(
+                sinon.match({ type: 'gesturestart',
+                              detail: { type: 'twotap' } }));
+
+            expect(gestures.secondCall).to.have.been.calledWith(
+                sinon.match({ type: 'gestureend',
+                              detail: { type: 'twotap' } }));
+        });
     });
 
     describe('Long press', function () {

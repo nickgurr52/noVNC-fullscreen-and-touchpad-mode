@@ -56,6 +56,12 @@ const GESTURE_SCRLSENS = 50;
 const DOUBLE_TAP_TIMEOUT = 1000;
 const DOUBLE_TAP_THRESHOLD = 50;
 
+// Touchpad mode
+const TOUCHPAD_DRAG_THRESHOLD = 10; // Pixels before a touch moves the pointer
+const TOUCHPAD_TAP_DRAG_TIMEOUT = 250; // Time to touch again after a tap to drag
+const TOUCHPAD_ACCEL_BASE = 0.5; // Pointer speed factor for a slow finger
+const TOUCHPAD_ACCEL_MAX = 2.5; // Pointer speed factor for a fast finger
+
 // Security types
 const securityTypeNone              = 1;
 const securityTypeVNCAuth           = 2;
@@ -168,6 +174,7 @@ export default class RFB extends EventTargetMixin {
         this._asyncClipboard = null;    // Async clipboard object
         this._keyboard = null;          // Keyboard input handler object
         this._gestures = null;          // Gesture input handler object
+        this._gestureTarget = null;     // Element receiving touches
         this._resizeObserver = null;    // Resize observer object
 
         // Timers
@@ -203,6 +210,12 @@ export default class RFB extends EventTargetMixin {
         this._gestureLastMagnitudeX = 0;
         this._gestureLastMagnitudeY = 0;
 
+        // Touchpad state
+        this._touchpadPos = null;           // Pointer position (element coords)
+        this._touchpadLastTouch = null;     // Last finger position and time
+        this._touchpadTapState = 'idle';    // 'tapped', 'held' or 'dragging'
+        this._touchpadTapTimer = null;
+
         // Bound event handlers
         this._eventHandlers = {
             focusCanvas: this._focusCanvas.bind(this),
@@ -210,6 +223,7 @@ export default class RFB extends EventTargetMixin {
             handleMouse: this._handleMouse.bind(this),
             handleWheel: this._handleWheel.bind(this),
             handleGesture: this._handleGesture.bind(this),
+            handleTouchpadTouch: this._handleTouchpadTouch.bind(this),
             handleRSAAESCredentialsRequired: this._handleRSAAESCredentialsRequired.bind(this),
             handleRSAAESServerVerification: this._handleRSAAESServerVerification.bind(this),
         };
@@ -306,6 +320,9 @@ export default class RFB extends EventTargetMixin {
 
         this._showDotCursor = false;
 
+        this._touchpadMode = false;
+        this._touchpadSpeed = 1;
+
         this._qualityLevel = 6;
         this._compressionLevel = 2;
     }
@@ -375,6 +392,30 @@ export default class RFB extends EventTargetMixin {
     set showDotCursor(show) {
         this._showDotCursor = show;
         this._refreshCursor();
+    }
+
+    get touchpadMode() { return this._touchpadMode; }
+    set touchpadMode(enabled) {
+        this._touchpadReleaseTap();
+        this._touchpadMode = enabled;
+        // Small finger movements should move the pointer, not be taps
+        this._gestures.dragThreshold = enabled ? TOUCHPAD_DRAG_THRESHOLD : null;
+        if (this._gestureTarget !== null) {
+            this._updateGestureTarget();
+        }
+        if (enabled && this._rfbConnectionState === 'connected') {
+            // Show where the pointer is
+            this._touchpadPointer();
+        }
+    }
+
+    get touchpadSpeed() { return this._touchpadSpeed; }
+    set touchpadSpeed(speed) {
+        if (!(speed > 0)) {
+            Log.Error("touchpadSpeed must be a positive number");
+            return;
+        }
+        this._touchpadSpeed = speed;
     }
 
     get background() { return this._screen.style.background; }
@@ -579,8 +620,6 @@ export default class RFB extends EventTargetMixin {
         // Make our elements part of the page
         this._target.appendChild(this._screen);
 
-        this._gestures.attach(this._canvas);
-
         this._cursor.attach(this._canvas);
         this._refreshCursor();
 
@@ -588,8 +627,8 @@ export default class RFB extends EventTargetMixin {
         this._resizeObserver.observe(this._screen);
 
         // Always grab focus on some kind of click event
+        // (touches are handled in _updateGestureTarget())
         this._canvas.addEventListener("mousedown", this._eventHandlers.focusCanvas);
-        this._canvas.addEventListener("touchstart", this._eventHandlers.focusCanvas);
 
         // Mouse events
         this._canvas.addEventListener('mousedown', this._eventHandlers.handleMouse);
@@ -604,20 +643,59 @@ export default class RFB extends EventTargetMixin {
         // Wheel events
         this._canvas.addEventListener("wheel", this._eventHandlers.handleWheel);
 
-        // Gesture events
-        this._canvas.addEventListener("gesturestart", this._eventHandlers.handleGesture);
-        this._canvas.addEventListener("gesturemove", this._eventHandlers.handleGesture);
-        this._canvas.addEventListener("gestureend", this._eventHandlers.handleGesture);
+        // Touch and gesture events
+        this._updateGestureTarget();
 
         Log.Debug("<< RFB.connect");
+    }
+
+    // Touches normally come from the canvas, but in touchpad mode the
+    // whole screen element is the touchpad
+    _updateGestureTarget() {
+        const target = this._touchpadMode ? this._screen : this._canvas;
+        if (target === this._gestureTarget) {
+            return;
+        }
+
+        this._removeGestureListeners();
+
+        this._gestureTarget = target;
+        this._gestures.attach(target);
+
+        target.addEventListener("touchstart", this._eventHandlers.focusCanvas);
+
+        target.addEventListener("gesturestart", this._eventHandlers.handleGesture);
+        target.addEventListener("gesturemove", this._eventHandlers.handleGesture);
+        target.addEventListener("gestureend", this._eventHandlers.handleGesture);
+
+        // Raw touches, to see new touches before they become gestures
+        target.addEventListener("touchstart", this._eventHandlers.handleTouchpadTouch);
+        target.addEventListener("touchend", this._eventHandlers.handleTouchpadTouch);
+        target.addEventListener("touchcancel", this._eventHandlers.handleTouchpadTouch);
+    }
+
+    _removeGestureListeners() {
+        const target = this._gestureTarget;
+        if (target === null) {
+            return;
+        }
+
+        target.removeEventListener("touchstart", this._eventHandlers.focusCanvas);
+        target.removeEventListener("gesturestart", this._eventHandlers.handleGesture);
+        target.removeEventListener("gesturemove", this._eventHandlers.handleGesture);
+        target.removeEventListener("gestureend", this._eventHandlers.handleGesture);
+        target.removeEventListener("touchstart", this._eventHandlers.handleTouchpadTouch);
+        target.removeEventListener("touchend", this._eventHandlers.handleTouchpadTouch);
+        target.removeEventListener("touchcancel", this._eventHandlers.handleTouchpadTouch);
+
+        this._gestures.detach();
+        this._gestureTarget = null;
     }
 
     _disconnect() {
         Log.Debug(">> RFB.disconnect");
         this._cursor.detach();
-        this._canvas.removeEventListener("gesturestart", this._eventHandlers.handleGesture);
-        this._canvas.removeEventListener("gesturemove", this._eventHandlers.handleGesture);
-        this._canvas.removeEventListener("gestureend", this._eventHandlers.handleGesture);
+        this._removeGestureListeners();
         this._canvas.removeEventListener("wheel", this._eventHandlers.handleWheel);
         this._canvas.removeEventListener('mousedown', this._eventHandlers.handleMouse);
         this._canvas.removeEventListener('mouseup', this._eventHandlers.handleMouse);
@@ -625,10 +703,8 @@ export default class RFB extends EventTargetMixin {
         this._canvas.removeEventListener('click', this._eventHandlers.handleMouse);
         this._canvas.removeEventListener('contextmenu', this._eventHandlers.handleMouse);
         this._canvas.removeEventListener("mousedown", this._eventHandlers.focusCanvas);
-        this._canvas.removeEventListener("touchstart", this._eventHandlers.focusCanvas);
         this._resizeObserver.disconnect();
         this._keyboard.ungrab();
-        this._gestures.detach();
         this._sock.close();
         try {
             this._target.removeChild(this._screen);
@@ -642,6 +718,8 @@ export default class RFB extends EventTargetMixin {
         }
         clearTimeout(this._resizeTimeout);
         clearTimeout(this._mouseMoveTimer);
+        clearTimeout(this._touchpadTapTimer);
+        this._touchpadTapState = 'idle';
         Log.Debug("<< RFB.disconnect");
     }
 
@@ -934,6 +1012,10 @@ export default class RFB extends EventTargetMixin {
                 break;
 
             case 'connected':
+                if (this._touchpadMode) {
+                    // Show where the pointer is
+                    this._touchpadPointer();
+                }
                 this.dispatchEvent(new CustomEvent("connect", { detail: {} }));
                 break;
 
@@ -1324,7 +1406,10 @@ export default class RFB extends EventTargetMixin {
     }
 
     _handleGesture(ev) {
-        let magnitude;
+        if (this._touchpadMode && !this.dragViewport) {
+            this._handleTouchpadGesture(ev);
+            return;
+        }
 
         let pos = clientToElement(ev.detail.clientX, ev.detail.clientY,
                                   this._canvas);
@@ -1404,47 +1489,14 @@ export default class RFB extends EventTargetMixin {
                         // We don't know if the mouse was moved so we need to move it
                         // every update.
                         this._fakeMouseMove(ev, pos.x, pos.y);
-                        while ((ev.detail.magnitudeY - this._gestureLastMagnitudeY) > GESTURE_SCRLSENS) {
-                            this._handleMouseButton(pos.x, pos.y, 0x8);
-                            this._handleMouseButton(pos.x, pos.y, 0x0);
-                            this._gestureLastMagnitudeY += GESTURE_SCRLSENS;
-                        }
-                        while ((ev.detail.magnitudeY - this._gestureLastMagnitudeY) < -GESTURE_SCRLSENS) {
-                            this._handleMouseButton(pos.x, pos.y, 0x10);
-                            this._handleMouseButton(pos.x, pos.y, 0x0);
-                            this._gestureLastMagnitudeY -= GESTURE_SCRLSENS;
-                        }
-                        while ((ev.detail.magnitudeX - this._gestureLastMagnitudeX) > GESTURE_SCRLSENS) {
-                            this._handleMouseButton(pos.x, pos.y, 0x20);
-                            this._handleMouseButton(pos.x, pos.y, 0x0);
-                            this._gestureLastMagnitudeX += GESTURE_SCRLSENS;
-                        }
-                        while ((ev.detail.magnitudeX - this._gestureLastMagnitudeX) < -GESTURE_SCRLSENS) {
-                            this._handleMouseButton(pos.x, pos.y, 0x40);
-                            this._handleMouseButton(pos.x, pos.y, 0x0);
-                            this._gestureLastMagnitudeX -= GESTURE_SCRLSENS;
-                        }
+                        this._handleGestureScroll(ev, pos.x, pos.y);
                         break;
                     case 'pinch':
                         // Always scroll in the same position.
                         // We don't know if the mouse was moved so we need to move it
                         // every update.
                         this._fakeMouseMove(ev, pos.x, pos.y);
-                        magnitude = Math.hypot(ev.detail.magnitudeX, ev.detail.magnitudeY);
-                        if (Math.abs(magnitude - this._gestureLastMagnitudeX) > GESTURE_ZOOMSENS) {
-                            this._handleKeyEvent(KeyTable.XK_Control_L, "ControlLeft", true);
-                            while ((magnitude - this._gestureLastMagnitudeX) > GESTURE_ZOOMSENS) {
-                                this._handleMouseButton(pos.x, pos.y, 0x8);
-                                this._handleMouseButton(pos.x, pos.y, 0x0);
-                                this._gestureLastMagnitudeX += GESTURE_ZOOMSENS;
-                            }
-                            while ((magnitude -  this._gestureLastMagnitudeX) < -GESTURE_ZOOMSENS) {
-                                this._handleMouseButton(pos.x, pos.y, 0x10);
-                                this._handleMouseButton(pos.x, pos.y, 0x0);
-                                this._gestureLastMagnitudeX -= GESTURE_ZOOMSENS;
-                            }
-                        }
-                        this._handleKeyEvent(KeyTable.XK_Control_L, "ControlLeft", false);
+                        this._handleGestureZoom(ev, pos.x, pos.y);
                         break;
                 }
                 break;
@@ -1488,6 +1540,229 @@ export default class RFB extends EventTargetMixin {
                 }
                 break;
         }
+    }
+
+    // Scroll by how far a twodrag gesture has moved since last time
+    _handleGestureScroll(ev, x, y) {
+        while ((ev.detail.magnitudeY - this._gestureLastMagnitudeY) > GESTURE_SCRLSENS) {
+            this._handleMouseButton(x, y, 0x8);
+            this._handleMouseButton(x, y, 0x0);
+            this._gestureLastMagnitudeY += GESTURE_SCRLSENS;
+        }
+        while ((ev.detail.magnitudeY - this._gestureLastMagnitudeY) < -GESTURE_SCRLSENS) {
+            this._handleMouseButton(x, y, 0x10);
+            this._handleMouseButton(x, y, 0x0);
+            this._gestureLastMagnitudeY -= GESTURE_SCRLSENS;
+        }
+        while ((ev.detail.magnitudeX - this._gestureLastMagnitudeX) > GESTURE_SCRLSENS) {
+            this._handleMouseButton(x, y, 0x20);
+            this._handleMouseButton(x, y, 0x0);
+            this._gestureLastMagnitudeX += GESTURE_SCRLSENS;
+        }
+        while ((ev.detail.magnitudeX - this._gestureLastMagnitudeX) < -GESTURE_SCRLSENS) {
+            this._handleMouseButton(x, y, 0x40);
+            this._handleMouseButton(x, y, 0x0);
+            this._gestureLastMagnitudeX -= GESTURE_SCRLSENS;
+        }
+    }
+
+    // Zoom (Ctrl+scroll) by how much a pinch gesture has changed
+    _handleGestureZoom(ev, x, y) {
+        let magnitude = Math.hypot(ev.detail.magnitudeX, ev.detail.magnitudeY);
+        if (Math.abs(magnitude - this._gestureLastMagnitudeX) > GESTURE_ZOOMSENS) {
+            this._handleKeyEvent(KeyTable.XK_Control_L, "ControlLeft", true);
+            while ((magnitude - this._gestureLastMagnitudeX) > GESTURE_ZOOMSENS) {
+                this._handleMouseButton(x, y, 0x8);
+                this._handleMouseButton(x, y, 0x0);
+                this._gestureLastMagnitudeX += GESTURE_ZOOMSENS;
+            }
+            while ((magnitude -  this._gestureLastMagnitudeX) < -GESTURE_ZOOMSENS) {
+                this._handleMouseButton(x, y, 0x10);
+                this._handleMouseButton(x, y, 0x0);
+                this._gestureLastMagnitudeX -= GESTURE_ZOOMSENS;
+            }
+        }
+        this._handleKeyEvent(KeyTable.XK_Control_L, "ControlLeft", false);
+    }
+
+    // In touchpad mode, fingers move a pointer instead of pointing
+    // directly, and all clicks and scrolls happen at that pointer.
+    //
+    // A tap presses the left button right away, but only releases it
+    // after a short while. Touching again before that keeps it pressed,
+    // so a drag that follows a tap drags with the button held.
+    _handleTouchpadGesture(ev) {
+        const pos = this._touchpadPointer();
+
+        switch (ev.type) {
+            case 'gesturestart':
+                if ((ev.detail.type === 'drag') &&
+                    (this._touchpadTapState === 'held')) {
+                    this._touchpadTapState = 'dragging';
+                } else {
+                    // Finish any earlier tap first
+                    this._touchpadReleaseTap();
+                }
+
+                switch (ev.detail.type) {
+                    case 'onetap':
+                        this._handleMouseMove(pos.x, pos.y);
+                        this._handleMouseButton(pos.x, pos.y, 0x1);
+                        this._touchpadTapState = 'tapped';
+                        this._touchpadTapTimer = setTimeout(() => this._touchpadReleaseTap(),
+                                                            TOUCHPAD_TAP_DRAG_TIMEOUT);
+                        break;
+                    case 'twotap':
+                        this._handleMouseMove(pos.x, pos.y);
+                        this._handleMouseButton(pos.x, pos.y, 0x4);
+                        this._handleMouseButton(pos.x, pos.y, 0x0);
+                        break;
+                    case 'threetap':
+                        this._handleMouseMove(pos.x, pos.y);
+                        this._handleMouseButton(pos.x, pos.y, 0x2);
+                        this._handleMouseButton(pos.x, pos.y, 0x0);
+                        break;
+                    case 'drag':
+                    case 'longpress':
+                        this._touchpadLastTouch = { x: ev.detail.clientX,
+                                                    y: ev.detail.clientY,
+                                                    time: null };
+                        if (ev.detail.type === 'longpress') {
+                            this._handleMouseMove(pos.x, pos.y);
+                            this._handleMouseButton(pos.x, pos.y, 0x4);
+                        }
+                        break;
+                    case 'twodrag':
+                        this._gestureLastMagnitudeX = ev.detail.magnitudeX;
+                        this._gestureLastMagnitudeY = ev.detail.magnitudeY;
+                        this._handleMouseMove(pos.x, pos.y);
+                        break;
+                    case 'pinch':
+                        this._gestureLastMagnitudeX = Math.hypot(ev.detail.magnitudeX,
+                                                                 ev.detail.magnitudeY);
+                        this._handleMouseMove(pos.x, pos.y);
+                        break;
+                }
+                break;
+
+            case 'gesturemove':
+                switch (ev.detail.type) {
+                    case 'drag':
+                    case 'longpress':
+                        this._touchpadMove(ev);
+                        break;
+                    case 'twodrag':
+                        this._handleMouseMove(pos.x, pos.y);
+                        this._handleGestureScroll(ev, pos.x, pos.y);
+                        break;
+                    case 'pinch':
+                        this._handleMouseMove(pos.x, pos.y);
+                        this._handleGestureZoom(ev, pos.x, pos.y);
+                        break;
+                }
+                break;
+
+            case 'gestureend':
+                switch (ev.detail.type) {
+                    case 'drag':
+                        // Ends a tap-and-drag
+                        this._touchpadReleaseTap();
+                        break;
+                    case 'longpress':
+                        this._handleMouseButton(pos.x, pos.y, 0x0);
+                        break;
+                }
+                break;
+        }
+    }
+
+    _handleTouchpadTouch(ev) {
+        if (!this._touchpadMode) {
+            return;
+        }
+
+        if (ev.type === 'touchstart') {
+            if (this._touchpadTapState === 'tapped') {
+                // Touched again right after a tap, keep the button
+                // pressed until we know if this becomes a drag
+                clearTimeout(this._touchpadTapTimer);
+                this._touchpadTapTimer = null;
+                this._touchpadTapState = 'held';
+            }
+        } else if ((ev.touches.length === 0) &&
+                   (this._touchpadTapState === 'held')) {
+            // All fingers lifted without a gesture that used the button
+            this._touchpadReleaseTap();
+        }
+    }
+
+    // Release the left button if a tap still has it pressed
+    _touchpadReleaseTap() {
+        clearTimeout(this._touchpadTapTimer);
+        this._touchpadTapTimer = null;
+
+        if (this._touchpadTapState === 'idle') {
+            return;
+        }
+        this._touchpadTapState = 'idle';
+
+        const pos = this._touchpadPointer();
+        this._handleMouseButton(pos.x, pos.y, 0x0);
+    }
+
+    // Move the pointer by how far the finger moved, further the faster
+    // the finger moves
+    _touchpadMove(ev) {
+        const last = this._touchpadLastTouch;
+        const now = Date.now();
+        const deltaX = ev.detail.clientX - last.x;
+        const deltaY = ev.detail.clientY - last.y;
+
+        let factor = this._touchpadSpeed;
+        if (last.time !== null) {
+            const fingerSpeed = Math.hypot(deltaX, deltaY) /
+                                Math.max(now - last.time, 1);
+            factor *= Math.min(TOUCHPAD_ACCEL_BASE + fingerSpeed,
+                               TOUCHPAD_ACCEL_MAX);
+        }
+
+        this._touchpadLastTouch = { x: ev.detail.clientX,
+                                    y: ev.detail.clientY,
+                                    time: now };
+
+        const pos = this._touchpadPos;
+        pos.x += deltaX * factor;
+        pos.y += deltaY * factor;
+        this._touchpadPointer();
+
+        this._handleMouseMove(pos.x, pos.y);
+    }
+
+    // Get the touchpad pointer position (element coordinates), and show
+    // the local cursor there
+    _touchpadPointer() {
+        const bounds = this._canvas.getBoundingClientRect();
+
+        if (this._touchpadPos === null) {
+            if (this._mousePos.x !== undefined) {
+                this._touchpadPos = { x: this._mousePos.x,
+                                      y: this._mousePos.y };
+            } else {
+                this._touchpadPos = { x: bounds.width / 2,
+                                      y: bounds.height / 2 };
+            }
+        }
+
+        // Stay on the canvas, which may also have changed size
+        const pos = this._touchpadPos;
+        pos.x = Math.min(Math.max(pos.x, 0), Math.max(bounds.width - 1, 0));
+        pos.y = Math.min(Math.max(pos.y, 0), Math.max(bounds.height - 1, 0));
+
+        // Always show it, even if something is briefly covering the
+        // canvas (e.g. a fading dialog), as it only moves on the canvas
+        this._cursor.move(bounds.left + pos.x, bounds.top + pos.y, true);
+
+        return pos;
     }
 
     _flushMouseMoveTimer(x, y) {

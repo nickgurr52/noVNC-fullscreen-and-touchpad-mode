@@ -116,8 +116,9 @@ export default class Cursor {
     }
 
     // Mouse events might be emulated, this allows
-    // moving the cursor in such cases
-    move(clientX, clientY) {
+    // moving the cursor in such cases. Normally the cursor is only
+    // shown if the target is at that position, but it can be forced.
+    move(clientX, clientY, alwaysShow = false) {
         if (!useFallback) {
             return;
         }
@@ -131,9 +132,16 @@ export default class Cursor {
             this._position.x = clientX;
             this._position.y = clientY;
         }
+        // Our position is the top left corner of the cursor image
+        this._position.x -= this._hotSpot.x;
+        this._position.y -= this._hotSpot.y;
         this._updatePosition();
-        let target = document.elementFromPoint(clientX, clientY);
-        this._updateVisibility(target);
+        if (alwaysShow) {
+            this._showCursor();
+        } else {
+            let target = document.elementFromPoint(clientX, clientY);
+            this._updateVisibility(target);
+        }
     }
 
     _handleMouseOver(event) {

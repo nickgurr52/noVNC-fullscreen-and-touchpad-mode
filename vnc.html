@@ -129,6 +129,8 @@
             <!--noVNC touch device only buttons-->
             <input type="image" alt="Keyboard" src="app/images/keyboard.svg"
                    id="noVNC_keyboard_button" class="noVNC_button" title="Show keyboard">
+            <input type="image" alt="Touchpad" src="app/images/touchpad.svg"
+                   id="noVNC_touchpad_button" class="noVNC_button" title="Touchpad mode">
 
             <!-- Extra manual keys -->
             <input type="image" alt="Extra keys" src="app/images/toggleextrakeys.svg"
@@ -232,6 +234,18 @@
                             <option value="scale">Local scaling</option>
                             <option value="remote">Remote resizing</option>
                         </select>
+                    </li>
+                    <li><hr></li>
+                    <li>
+                        <label>
+                            <input id="noVNC_setting_touchpad" type="checkbox"
+                                   class="toggle">
+                            Touchpad mode
+                        </label>
+                    </li>
+                    <li>
+                        <label for="noVNC_setting_touchpad_speed">Touchpad speed:</label>
+                        <input id="noVNC_setting_touchpad_speed" type="range" min="0.25" max="3" step="0.25" value="1">
                     </li>
                     <li><hr></li>
                     <li>

@@ -48,6 +48,10 @@ export default class GestureHandler {
         this._longpressTimeoutId = null;
         this._twoTouchTimeoutId = null;
 
+        // Overrides the movement needed before a single touch becomes
+        // a drag (null means GH_MOVE_THRESHOLD)
+        this.dragThreshold = null;
+
         this._boundEventHandler = this._eventHandler.bind(this);
     }
 
@@ -186,8 +190,13 @@ export default class GestureHandler {
         }
 
         if (!this._hasDetectedGesture()) {
+            let threshold = GH_MOVE_THRESHOLD;
+            if ((this._tracked.length === 1) && (this.dragThreshold !== null)) {
+                threshold = this.dragThreshold;
+            }
+
             // Ignore moves smaller than the minimum threshold
-            if (Math.hypot(deltaX, deltaY) < GH_MOVE_THRESHOLD) {
+            if (Math.hypot(deltaX, deltaY) < threshold) {
                 return;
             }
 

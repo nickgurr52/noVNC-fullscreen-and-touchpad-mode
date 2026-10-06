@@ -718,7 +718,8 @@ html {
 }
 
 /* noVNC Touch Device only buttons */
-:root:not(.noVNC_connected) #noVNC_keyboard_button {
+:root:not(.noVNC_connected) #noVNC_keyboard_button,
+:root:not(.noVNC_connected) #noVNC_touchpad_button {
     display: none;
 }
 @media not all and (any-pointer: coarse) {
@@ -727,6 +728,9 @@ html {
               for this:
               https://github.com/w3c/csswg-drafts/issues/3871 */
     :root.noVNC_connected #noVNC_keyboard_button {
+        display: none;
+    }
+    :root.noVNC_connected #noVNC_touchpad_button {
         display: none;
     }
 }

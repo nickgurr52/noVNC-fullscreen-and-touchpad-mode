@@ -77,6 +77,17 @@ protocol stream.
     if the remote session is smaller than its container, or handled
     according to `clipViewport` if it is larger. Disabled by default.
 
+`touchpadMode`
+  - Is a `boolean` indicating if touch input should work like a
+    touchpad. Moving a finger moves the pointer instead of pointing
+    directly, and taps and scrolls happen where the pointer is. Tapping
+    and then quickly touching again and dragging drags with the left
+    button held. Disabled by default.
+
+`touchpadSpeed`
+  - Is a `number` scaling how far the pointer moves for a finger
+    movement when `touchpadMode` is enabled. Default value is `1`.
+
 `viewOnly`
   - Is a `boolean` indicating if any events (e.g. key presses or mouse
     movement) should be prevented from being sent to the server.

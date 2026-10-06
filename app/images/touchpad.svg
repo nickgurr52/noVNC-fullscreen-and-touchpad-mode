@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="25" height="25" viewBox="0 0 25 25">
+  <!-- A touchpad with two buttons, and a finger touching it -->
+  <path
+     style="fill:#ffffff;fill-opacity:1;fill-rule:evenodd;stroke:none"
+     d="M 6,3 H 19 A 3,3 0 0 1 22,6 V 19 A 3,3 0 0 1 19,22 H 6 A 3,3 0 0 1 3,19 V 6 A 3,3 0 0 1 6,3 Z
+        M 6,5 A 1,1 0 0 0 5,6 V 15 H 20 V 6 A 1,1 0 0 0 19,5 Z
+        M 5,17 V 19 A 1,1 0 0 0 6,20 H 11.5 V 17 Z
+        M 13.5,17 V 20 H 19 A 1,1 0 0 0 20,19 V 17 Z
+        M 14,10 A 1.5,1.5 0 1 1 11,10 A 1.5,1.5 0 1 1 14,10 Z" />
+</svg>

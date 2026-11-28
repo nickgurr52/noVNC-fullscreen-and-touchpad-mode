@@ -1,13 +1,44 @@
-"""Run websockify with handshake timeouts.
+"""Run websockify in a single process.
 
-On Windows websockify starts one python.exe per incoming connection and never
-times out the TLS/HTTP handshake. Connections that open and stall (port
-scanners, browser preconnects, dropped clients) leave those processes alive
-forever until Windows runs out of commit memory (0xc000012d).
+On Windows websockify starts a new python.exe for every incoming connection.
+Loading vnc.html alone opens ~90 connections (one per file), and any process
+that fails to start (0xc0000142 / 0xc000012d) stays alive behind its error
+dialog, so they pile up. Here each connection runs in a thread instead, and
+the TLS/HTTP handshake gets a timeout so stalled connections can't hang forever.
 """
+import threading
+
 from websockify import websocketproxy, websockifyserver
 
 HANDSHAKE_TIMEOUT = 15  # seconds per socket op during TLS + HTTP request
+
+
+class ConnectionThread(threading.Thread):
+    """Stand-in for multiprocessing.Process(target=top_new_client, args=(sock, addr))."""
+
+    def __init__(self, target, args):
+        sock, address = args
+        # websockify closes its socket right after start(), so keep our own handle
+        super().__init__(target=self._run, args=(target, sock.dup(), address), daemon=True)
+
+    @staticmethod
+    def _run(target, sock, address):
+        try:
+            target(sock, address)
+        finally:
+            sock.close()
+
+    def terminate(self):
+        pass  # daemon thread, ends with the process
+
+
+class ThreadingInsteadOfMultiprocessing:
+    Process = ConnectionThread
+
+    @staticmethod
+    def active_children():
+        return [t for t in threading.enumerate() if isinstance(t, ConnectionThread)]
+
 
 _do_handshake = websockifyserver.WebSockifyServer.do_handshake
 _handle_websocket = websockifyserver.WebSockifyRequestHandler.handle_websocket
@@ -24,7 +55,7 @@ def handle_websocket(self):
     return _handle_websocket(self)
 
 
-# Module level so spawned child processes (re-import of this file) get the patch too
+websockifyserver.multiprocessing = ThreadingInsteadOfMultiprocessing
 websockifyserver.WebSockifyServer.do_handshake = do_handshake
 websockifyserver.WebSockifyRequestHandler.handle_websocket = handle_websocket
 
